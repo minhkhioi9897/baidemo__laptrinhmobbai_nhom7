@@ -19,13 +19,27 @@ migrate_working_dir/
 .idea/
 .vscode/
 
-# Build artifacts
+# Build artifacts outside VoiceHub
 /build/
 /.dart_tool/
 /.flutter-plugins
 /.flutter-plugins-dependencies
 /.pub-cache/
 /.pub/
+
+# Ignore root level files except VoiceHub
+/android/
+/ios/
+/lib/
+/linux/
+/macos/
+/web/
+/windows/
+/assets/
+/test/
+/analysis_options.yaml
+/pubspec.yaml
+/pubspec.lock
 
 # Python / Unrelated folders
 /baitapthuchanh/
