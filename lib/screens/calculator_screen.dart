@@ -1,15 +1,22 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../utils/calculator_parser.dart';
+import '../services/auth_service.dart';
+import '../fx_delete.dart';
 
 enum CalculatorMode { manual, voice }
 
 class CalculationHistory {
+  final String id;
   final String expression;
   final String result;
   final DateTime timestamp;
 
   CalculationHistory({
+    required this.id,
     required this.expression,
     required this.result,
     required this.timestamp,
@@ -20,6 +27,22 @@ class CalculationHistory {
     final minute = timestamp.minute.toString().padLeft(2, '0');
     return '${timestamp.day}/${timestamp.month} - $hour:$minute';
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'expression': expression,
+        'result': result,
+        'timestamp': timestamp.toIso8601String(),
+      };
+
+  factory CalculationHistory.fromJson(Map<String, dynamic> json) => CalculationHistory(
+        id: json['id'] ?? DateTime.now().millisecondsSinceEpoch.toString(),
+        expression: json['expression'] ?? '',
+        result: json['result'] ?? '',
+        timestamp: json['timestamp'] != null
+            ? DateTime.parse(json['timestamp'])
+            : DateTime.now(),
+      );
 }
 
 class CalculatorScreen extends StatefulWidget {
@@ -34,6 +57,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
 
   // History List
   final List<CalculationHistory> _historyList = [];
+  SharedPreferences? _prefs;
 
   // Voice Mode State
   final stt.SpeechToText _speech = stt.SpeechToText();
@@ -48,10 +72,40 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   String _manualInput = '';
   String _manualResult = '';
 
+  String get _currentEmail {
+    final email = AuthService().currentUserEmail;
+    return (email != null && email.isNotEmpty) ? email.toLowerCase().trim() : 'guest';
+  }
+
+  String get _historyStorageKey => 'calc_history_$_currentEmail';
+
   @override
   void initState() {
     super.initState();
+    _loadHistory();
     _initSpeech();
+  }
+
+  Future<void> _loadHistory() async {
+    _prefs = await SharedPreferences.getInstance();
+    final String? jsonStr = _prefs?.getString(_historyStorageKey);
+    if (jsonStr != null && jsonStr.isNotEmpty) {
+      try {
+        final List<dynamic> decoded = jsonDecode(jsonStr);
+        _historyList.clear();
+        for (final item in decoded) {
+          _historyList.add(CalculationHistory.fromJson(Map<String, dynamic>.from(item)));
+        }
+        if (mounted) setState(() {});
+      } catch (e) {
+        debugPrint('Lỗi tải lịch sử tính toán: $e');
+      }
+    }
+  }
+
+  Future<void> _saveHistory() async {
+    final List<Map<String, dynamic>> jsonList = _historyList.map((h) => h.toJson()).toList();
+    await _prefs?.setString(_historyStorageKey, jsonEncode(jsonList));
   }
 
   Future<void> _initSpeech() async {
@@ -141,11 +195,13 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
     _historyList.insert(
       0,
       CalculationHistory(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
         expression: expr,
         result: res,
         timestamp: DateTime.now(),
       ),
     );
+    _saveHistory();
   }
 
   void _onKeypadTap(String value) {
@@ -192,7 +248,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         builder: (context, setModalState) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.65,
+            maxHeight: MediaQuery.of(context).size.height * 0.70,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -215,22 +271,27 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                     ],
                   ),
                   if (_historyList.isNotEmpty)
-                    TextButton.icon(
-                      onPressed: () {
+                    FxDeleteButton(
+                      hold: const Duration(seconds: 3),
+                      hint: 'Giữ 3s để xóa tất cả lịch sử',
+                      color: const Color(0xFFEF4444),
+                      onConfirmed: () {
                         setState(() {
                           _historyList.clear();
+                          _saveHistory();
                         });
                         setModalState(() {});
                       },
-                      icon: const Icon(Icons.delete_sweep_rounded, size: 18, color: Color(0xFFEF4444)),
-                      label: const Text(
-                        'Xóa hết',
-                        style: TextStyle(color: Color(0xFFEF4444), fontSize: 13, fontWeight: FontWeight.bold),
-                      ),
                     ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
+              if (_historyList.isNotEmpty)
+                Text(
+                  'Giữ nút thùng rác 3s để xóa toàn bộ lịch sử',
+                  style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF00E5FF) : const Color(0xFF64748B), fontStyle: FontStyle.italic),
+                ),
+              const SizedBox(height: 8),
               Divider(color: borderColor),
               const SizedBox(height: 8),
               Expanded(
@@ -248,60 +309,82 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                           ],
                         ),
                       )
-                    : ListView.separated(
+                    : ListView.builder(
                         itemCount: _historyList.length,
-                        separatorBuilder: (context, index) => Divider(color: borderColor.withValues(alpha: 0.4)),
                         itemBuilder: (context, index) {
                           final item = _historyList[index];
-                          return InkWell(
-                            onTap: () {
+                          return FxDeletable(
+                            key: ValueKey(item.id),
+                            hold: const Duration(seconds: 3),
+                            color: const Color(0xFFEF4444),
+                            onDeleted: () {
                               setState(() {
-                                if (_mode == CalculatorMode.voice) {
-                                  _expression = item.expression;
-                                  _resultStr = item.result;
-                                } else {
-                                  _manualInput = item.expression;
-                                  _manualResult = item.result;
-                                }
+                                _historyList.removeWhere((h) => h.id == item.id);
+                                _saveHistory();
                               });
-                              Navigator.pop(context);
+                              setModalState(() {});
                             },
-                            borderRadius: BorderRadius.circular(12),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                            builder: (context, deleteBtn) => Container(
+                              margin: const EdgeInsets.symmetric(vertical: 4),
+                              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                              decoration: BoxDecoration(
+                                color: isDark ? const Color(0x1F00E5FF) : const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: borderColor.withValues(alpha: 0.4)),
+                              ),
                               child: Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
                                   Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          item.expression,
-                                          style: TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w600,
-                                            color: textColor,
+                                    child: InkWell(
+                                      onTap: () {
+                                        setState(() {
+                                          if (_mode == CalculatorMode.voice) {
+                                            _expression = item.expression;
+                                            _resultStr = item.result;
+                                          } else {
+                                            _manualInput = item.expression;
+                                            _manualResult = item.result;
+                                          }
+                                        });
+                                        Navigator.pop(context);
+                                      },
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            item.expression,
+                                            style: TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w600,
+                                              color: textColor,
+                                            ),
                                           ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          item.formattedTime,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: subtitleColor,
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            item.formattedTime,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: subtitleColor,
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                  Text(
-                                    '= ${item.result}',
-                                    style: TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.bold,
-                                      color: isDark ? const Color(0xFF00E5FF) : const Color(0xFF2563EB),
-                                    ),
+                                  Row(
+                                    children: [
+                                      Text(
+                                        '= ${item.result}',
+                                        style: TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.bold,
+                                          color: isDark ? const Color(0xFF00E5FF) : const Color(0xFF2563EB),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      deleteBtn,
+                                    ],
                                   ),
                                 ],
                               ),

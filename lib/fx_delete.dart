@@ -7,12 +7,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 /// ===================== HIỆU ỨNG XOÁ "BÚNG TAY THANOS" =====================
-/// 1) FxDeleteButton : nút thùng rác GIỮ để xoá. Giữ -> vòng tiến độ chạy quanh nút, nắp thùng mở dần,
-///                     nút rung mạnh dần + rung điện thoại từng nấc. Nhả sớm -> vòng tự thu lại (không xoá nhầm).
+/// 1) FxDeleteButton : nút thùng rác BẮT BUỘC GIỮ 3 GIÂY mới xoá.
+///                     Chạm/nhấp nhanh hoàn toàn KHÔNG xoá.
+///                     Giữ -> vòng tiến độ chạy quanh nút, nắp thùng mở dần,
+///                     nút rung mạnh dần + rung điện thoại từng nấc. Nhả sớm -> vòng tự thu lại.
 /// 2) FxDismiss      : khi xác nhận, thẻ vỡ thành hàng trăm mảnh bụi bay lên rồi tan biến (quét từ trái sang phải),
 ///                     sau đó các thẻ bên dưới trượt lên lấp chỗ trống.
-/// 3) FxDeletable    : ghép 1 + 2 lại cho dễ dùng. Chỉ cần:
-///       FxDeletable(onDeleted: () => xoaDuLieu(), builder: (context, nutXoa) => TheCuaBan(trailing: nutXoa))
+/// 3) FxDeletable    : ghép 1 + 2 lại cho dễ dùng.
 
 // ------------------------------------------------------------ giành quyền chạm ngay lập tức
 class _ClaimRecognizer extends OneSequenceGestureRecognizer {
@@ -41,7 +42,7 @@ class _ClaimRecognizer extends OneSequenceGestureRecognizer {
   String get debugDescription => 'fxClaim';
 }
 
-// ------------------------------------------------------------ nút xoá (giữ để xoá)
+// ------------------------------------------------------------ nút xoá (BẮT BUỘC GIỮ 3S)
 class FxDeleteButton extends StatefulWidget {
   final VoidCallback onConfirmed;
   final Duration hold;
@@ -52,10 +53,10 @@ class FxDeleteButton extends StatefulWidget {
   const FxDeleteButton({
     super.key,
     required this.onConfirmed,
-    this.hold = const Duration(milliseconds: 900),
+    this.hold = const Duration(seconds: 3),
     this.color = const Color(0xFFFF4D5E),
     this.size = 48,
-    this.hint = 'Giữ để xoá',
+    this.hint = 'Bắt buộc giữ 3s để xoá',
   });
 
   @override
@@ -73,7 +74,7 @@ class _FxDeleteButtonState extends State<FxDeleteButton> with SingleTickerProvid
   void initState() {
     super.initState();
     _c.addListener(() {
-      final t = (_c.value * 3).floor(); // rung nhẹ ở 1/3 và 2/3
+      final t = (_c.value * 3).floor(); // rung nhẹ từng giây khi giữ
       if (_c.status == AnimationStatus.forward && t != _tick && t > 0 && t < 3) {
         _tick = t;
         HapticFeedback.selectionClick();
@@ -104,13 +105,11 @@ class _FxDeleteButtonState extends State<FxDeleteButton> with SingleTickerProvid
   void _up(bool cancelled) {
     if (_done) return;
     final held = DateTime.now().difference(_downAt);
-    if (!cancelled && held < const Duration(milliseconds: 280)) {
-      // chạm nhanh: nắp thùng "gật" một cái + hiện chữ nhắc "Giữ để xoá"
+    
+    // Nếu nhả tay khi chưa đủ thời gian giữ (dưới 3 giây) -> KHÔNG XOÁ và tự động thu hồi ngay
+    if (held < widget.hold) {
       HapticFeedback.lightImpact();
       _tip.currentState?.ensureTooltipVisible();
-      _c.animateTo(.3, duration: const Duration(milliseconds: 110)).whenComplete(
-          () => _c.animateBack(0, duration: const Duration(milliseconds: 220), curve: Curves.easeOut));
-    } else {
       _c.animateBack(0, duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
     }
   }
@@ -121,7 +120,7 @@ class _FxDeleteButtonState extends State<FxDeleteButton> with SingleTickerProvid
       key: _tip,
       message: widget.hint,
       triggerMode: TooltipTriggerMode.manual,
-      showDuration: const Duration(milliseconds: 1400),
+      showDuration: const Duration(milliseconds: 1600),
       preferBelow: false,
       child: RawGestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -139,7 +138,7 @@ class _FxDeleteButtonState extends State<FxDeleteButton> with SingleTickerProvid
           builder: (_, __) {
             final p = _c.value;
             return Transform.rotate(
-              angle: math.sin(p * 70) * .08 * p, // rung mạnh dần
+              angle: math.sin(p * 70) * .08 * p, // rung mạnh dần khi giữ
               child: Transform.scale(
                 scale: 1 + .14 * p,
                 child: SizedBox(
@@ -382,7 +381,7 @@ class FxDeletable extends StatefulWidget {
     this.onStart,
     this.color = const Color(0xFFFF4D5E),
     this.dust = const Color(0xFFFF6B6B),
-    this.hold = const Duration(milliseconds: 900),
+    this.hold = const Duration(seconds: 3),
   });
 
   @override
@@ -403,6 +402,7 @@ class _FxDeletableState extends State<FxDeletable> {
         FxDeleteButton(
           color: widget.color,
           hold: widget.hold,
+          hint: 'Bắt buộc giữ 3s để xoá',
           onConfirmed: () {
             widget.onStart?.call();
             _k.currentState?.dismiss();
